@@ -28,7 +28,7 @@
 
 Most sampler demos slice a song into equal pieces. This one finds the pieces that were actually used.
 
-> **About the live site.** It runs the same code, but no recording is published with it. There you get Apple's official 30-second preview to chop and a synthesized drum kit. The rebuilt beat, with the chops off the source record, appears once you [build the kit](#build-the-kit) from your own copies of the two songs.
+> **About the live site.** It runs the same code, but no recording is published with it. There you get Apple's official 30-second preview to chop and a synthesized drum kit. The rebuilt beat, with the chops off the source record, appears once you [build the kit](#build-the-kit) from your own copies of the two songs, and on any phone or browser once you [load it there](#play-it-on-your-phone).
 
 ## What it found
 
@@ -168,8 +168,23 @@ python -m venv --system-site-packages .venv
 | `find_phrases.py` | Optional. Lists the sung phrases in a stretch of the source and the breaths between them, for filling in `tools/phrases.json` |
 | `docs/make_figures.py` | Optional. Redraws the figures on this page from the measurements |
 | `selftest.py` | Checks the matcher against a made-up piece of music with a known answer. Needs no recordings |
+| `pack_kit.py` | Optional. Packs the kit into `wire-kit.zip` to load on a phone or another browser |
 
 Stop after the second step and you still get a playable kit, with the sample pads taken from the stems of the finished song instead of the source.
+
+## Play it on your phone
+
+The live site plays the whole kit too, from a copy on your own device. Nothing is uploaded: the site stays free of recordings, and the kit lives in your browser.
+
+```bash
+.venv/Scripts/python tools/pack_kit.py
+```
+
+That writes `wire-kit.zip` (git-ignored) from `public/kit/`. Copy it to your phone any way you like, open the site, tap **LOAD YOUR KIT** and pick it. The browser keeps it, so the next visit plays straight away; do it once per device. **REMOVE** takes it off again.
+
+- **Same cuts, to the millisecond.** The zip is the files your machine already plays, timings and all. The two songs themselves are not in it, so a different copy of the song cannot shift a chop.
+- **Checked on the way in.** Every file carries its SHA-256, and a file damaged in the copy is refused before anything is replaced. The screen shows the kit's fingerprint, the same on every device. `--pin` writes it into `src/audio/kitPin.js`, after which the site flags any other kit as a different version, and a song that runs a different length than the kit expects is flagged too.
+- **Smaller, not lossy.** WAV pads go in as FLAC, checked sample for sample after encoding. Zipping `public/kit` by hand also works.
 
 ## What is measured, and what is not
 
@@ -197,6 +212,7 @@ The first covers the slicer. The second makes up a piece of music, speeds a stre
 src/audio/engine.js      playback, kit loading, synced loops, sequencer, state
 src/audio/slicer.js      transient detection and waveform peaks
 src/audio/drums.js       fallback drum synth for when there is no kit
+src/audio/importKit.js   loading a kit from your device: zip reader, checks, browser storage
 src/components/          screen, pads, knobs, step sequencer
 tools/separate.py        song -> stems
 tools/build_kit.py       stems -> tempo, bar lines, loops, drum hits, kit.json

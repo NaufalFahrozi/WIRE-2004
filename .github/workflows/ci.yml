@@ -32,3 +32,4 @@ jobs:
           python-version: '3.12'
       - run: pip install numpy scipy soundfile
       - run: python tools/selftest.py
+      - run: python tools/pack_selftest.py

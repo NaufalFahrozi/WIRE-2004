@@ -14,5 +14,9 @@ dist
 
 .venv
 public/kit
+# The packed kit is audio too: it goes to your own devices, never to git.
+wire-kit*.zip
+*.zip
 *.flac
 .claude/autoharness
+__pycache__
