@@ -4,6 +4,7 @@ import Screen from './components/Screen.jsx'
 import Pads, { bankPads } from './components/Pads.jsx'
 import Knob from './components/Knob.jsx'
 import Sequencer from './components/Sequencer.jsx'
+import KitLoader from './components/KitLoader.jsx'
 
 const KEY_CODES = [
   'Digit1', 'Digit2', 'Digit3', 'Digit4',
@@ -173,6 +174,7 @@ export default function App() {
                         ? `The chorus as it sat on the pads, from its pickup on: ${s.kit.sample.chop_beats} beats a pad, straight off “${s.kit.sample.title}”. Play them in order and you have the record. Play them out of order and you have something new.`
                         : 'The rest of the chops: the end of the chorus, then the stretch of the source that the verses are looped from.'}
             </p>
+            <KitLoader s={s} />
           </div>
         </section>
       </main>

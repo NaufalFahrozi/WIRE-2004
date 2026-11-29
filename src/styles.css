@@ -614,6 +614,36 @@ kbd { font: inherit; }
   color: var(--ink-2);
 }
 
+.kit-loader {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px 16px;
+  margin-top: 12px;
+  padding-top: 12px;
+  border-top: 1px solid rgba(31, 27, 22, 0.15);
+}
+
+.kit-loader p { flex: 1 1 260px; }
+.kit-loader b { color: var(--ink); }
+.kit-actions { display: flex; gap: 8px; }
+.btn:disabled { opacity: 0.5; cursor: progress; }
+
+.kit-progress {
+  flex: 1 1 260px;
+  height: 8px;
+  border-radius: 4px;
+  background: rgba(31, 27, 22, 0.15);
+  overflow: hidden;
+}
+
+.kit-progress span {
+  display: block;
+  height: 100%;
+  background: var(--gold);
+  transition: width var(--quick) var(--ease);
+}
+
 /* ---- liner ------------------------------------------------------------- */
 
 .liner {

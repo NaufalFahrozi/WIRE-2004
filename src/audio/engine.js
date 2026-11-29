@@ -14,6 +14,9 @@
 
 import { detectOnsets, gridSlices, peaks } from './slicer.js'
 import { playDrum, DRUMS } from './drums.js'
+import * as store from './store.js'
+import { durationProblem, pinProblem } from './kitfile.js'
+import { importKit, importMessage } from './importKit.js'
 
 export const N_CHOPS = 12
 export const BANK_SIZE = 16
@@ -45,6 +48,20 @@ function loadSettings() {
     if (raw && Array.isArray(raw.pattern) && raw.pattern.length === N_PADS) return raw
   } catch {}
   return {}
+}
+
+// Run fn over items, at most n at a time, keeping their order.
+export async function pool(items, n, fn) {
+  const out = new Array(items.length)
+  let next = 0
+  const worker = async () => {
+    while (next < items.length) {
+      const i = next++
+      out[i] = await fn(items[i], i)
+    }
+  }
+  await Promise.all(Array.from({ length: Math.min(n, items.length) }, worker))
+  return out
 }
 
 class Engine {
@@ -90,6 +107,9 @@ class Engine {
       rec: false,
       step: -1,
       pattern: emptyPattern(),
+      // The kit stored in this browser, if one was loaded from this device.
+      deviceKit: null,
+      importing: null,
       ...loadSettings(),
     }
   }
@@ -142,6 +162,11 @@ class Engine {
   ensureCtx() {
     if (this.ctx) return this.ctx
     const Ctx = window.AudioContext || window.webkitAudioContext
+    // On an iPhone, Web Audio is silenced by the ring/silent switch unless the
+    // page says it is playing music.
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = 'playback'
+    } catch {}
     const ctx = (this.ctx = new Ctx({ latencyHint: 'interactive' }))
 
     this.master = ctx.createGain()
@@ -172,7 +197,31 @@ class Engine {
 
   wake() {
     const ctx = this.ensureCtx()
-    if (ctx.state === 'suspended') ctx.resume()
+    // iOS also has an "interrupted" state, after a call or a trip to another app.
+    if (ctx.state !== 'running') ctx.resume().catch(() => {})
+  }
+
+  // Phones only let a page make sound from inside a tap. The first touch or
+  // key anywhere on the page unlocks the audio, with one silent sample for
+  // older iPhones that want something actually played.
+  listenForUnlock() {
+    const unlock = () => {
+      this.wake()
+      try {
+        const src = this.ctx.createBufferSource()
+        src.buffer = this.ctx.createBuffer(1, 1, this.ctx.sampleRate)
+        src.connect(this.ctx.destination)
+        src.start()
+      } catch {}
+      if (this.ctx.state === 'running') {
+        for (const type of ['pointerdown', 'touchend', 'keydown']) document.removeEventListener(type, unlock, true)
+      }
+    }
+    for (const type of ['pointerdown', 'touchend', 'keydown']) document.addEventListener(type, unlock, true)
+    // Coming back to the tab after the phone locked, pick the audio up again.
+    document.addEventListener('visibilitychange', () => {
+      if (!document.hidden && this.ctx.state !== 'running') this.ctx.resume().catch(() => {})
+    })
   }
 
   toneHz(v) {
@@ -185,42 +234,115 @@ class Engine {
     if (this.booted) return
     this.booted = true
     this.ensureCtx()
+    this.listenForUnlock()
     if (await this.loadKit()) return
     await this.loadPreview()
   }
 
   // The kit is what tools/build_kit.py makes from the record: stems of the
   // track, loops and phrases cut from its cleanest hook, and drum hits lifted
-  // out of it. Without one (a fresh clone has no audio in it) the app falls
-  // back to Apple's 30-second preview.
-  async loadKit() {
+  // out of it. It comes from one of two places. On your own machine it is
+  // served from public/kit/. Anywhere else (the live site, a phone) it is the
+  // copy you loaded from your device once, kept in this browser. Without
+  // either (a fresh clone has no audio in it) the app falls back to Apple's
+  // 30-second preview.
+  async openKit() {
     try {
       const res = await fetch('/kit/kit.json', { cache: 'no-store' })
-      if (!res.ok || !(res.headers.get('content-type') || '').includes('json')) return false
-      const kit = await res.json()
-      this.set({ loading: true, message: 'LOADING THE KIT CUT FROM THE RECORD' })
-      const [drums, pads] = await Promise.all([
-        Promise.all(kit.drums.map((d) => this.fetchAudio(`/kit/${d.file}`))),
-        Promise.all(kit.pads.map(async (p) => ({ ...p, buffer: p.file ? await this.fetchAudio(`/kit/${p.file}`) : null }))),
-      ])
+      if (res.ok && (res.headers.get('content-type') || '').includes('json')) {
+        return { kit: await res.json(), from: 'served', read: async (file) => {
+          const r = await fetch(`/kit/${file}`)
+          if (!r.ok) throw new Error(file)
+          return r.arrayBuffer()
+        } }
+      }
+    } catch {}
+    const meta = await store.getMeta()
+    if (!meta) return null
+    const kitBlob = await store.getFile('kit.json')
+    if (!kitBlob) return null
+    return { kit: JSON.parse(await kitBlob.text()), from: 'device', meta, read: async (file) => {
+      const blob = await store.getFile(file)
+      if (!blob) throw new Error(file)
+      return blob.arrayBuffer()
+    } }
+  }
+
+  async loadKit() {
+    let opened = null
+    try {
+      opened = await this.openKit()
+      if (!opened) return false
+      const { kit, from, meta, read } = opened
+      this.readKitFile = read
+      this.set({ loading: true, deviceKit: meta ?? null, message: from === 'device' ? 'LOADING YOUR KIT FROM THIS DEVICE' : 'LOADING THE KIT CUT FROM THE RECORD' })
+      // A few at a time: decoding all 48 pads at once runs a phone out of memory.
+      const [drums, pads] = [
+        await pool(kit.drums, 4, (d) => this.fetchAudio(d.file)),
+        await pool(kit.pads, 4, async (p) => ({ ...p, buffer: p.file ? await this.fetchAudio(p.file) : null })),
+      ]
       this.drumBuffers = drums
       this.kitPads = pads
       const stem = kit.stems.some((x) => x.id === this.state.stem) ? this.state.stem : kit.stems[0].id
-      const buffer = await this.fetchAudio(`/kit/${kit.stems.find((x) => x.id === stem).file}`)
+      const buffer = await this.fetchAudio(kit.stems.find((x) => x.id === stem).file)
       this.set({ kit, stem, bank: 'A', selected: BANK_SIZE, bpm: Math.round(kit.bpm), sliceMode: 'grid' })
-      this.useBuffer(buffer, { kind: 'kit', name: kit.title }, 'READY. TAP SAMPLE, THEN DRUMS AND BASS')
+      const warning =
+        durationProblem(kit, buffer.duration) ? `CAREFUL: THE SONG IN THIS KIT RUNS ${buffer.duration.toFixed(2)}S, NOT ${kit.duration.toFixed(2)}S`
+        : meta && pinProblem(meta.fingerprint) ? `CAREFUL: KIT ${meta.short} IS NOT THE ONE THIS SITE WAS TUNED ON`
+        : null
+      this.useBuffer(buffer, { kind: 'kit', name: kit.title, from }, warning ?? 'READY. TAP SAMPLE, THEN DRUMS AND BASS')
       return true
     } catch {
       this.drumBuffers = []
       this.kitPads = []
+      this.set({ kit: null, deviceKit: opened?.meta ?? null })
+      if (opened?.from === 'device') this.kitBroken = true
       return false
     }
   }
 
-  async fetchAudio(url) {
-    const res = await fetch(url)
-    if (!res.ok) throw new Error(url)
-    return this.ensureCtx().decodeAudioData(await res.arrayBuffer())
+  async fetchAudio(file) {
+    return this.ensureCtx().decodeAudioData(await this.readKitFile(file))
+  }
+
+  // ---- your own kit --------------------------------------------------------
+
+  // Pick the kit once per device: the zip tools/pack_kit.py makes, the kit
+  // folder zipped by hand, or the kit's files picked all together.
+  async importFiles(files) {
+    if (!files?.length || this.state.importing) return
+    this.wake()
+    if (this.state.playing) this.stop()
+    this.set({ importing: { phase: 'reading' }, message: 'READING YOUR KIT' })
+    try {
+      await importKit(files, (p) => this.set({
+        importing: p,
+        message: p.phase === 'reading' ? 'READING YOUR KIT'
+          : `${p.phase === 'checking' ? 'CHECKING' : 'SAVING'} YOUR KIT ${Math.round((100 * p.done) / Math.max(1, p.total))}%`,
+      }))
+    } catch (e) {
+      this.set({ importing: null, message: importMessage(e) })
+      return
+    }
+    this.set({ importing: null })
+    this.stopVoices()
+    this.kitBroken = false
+    if (!(await this.loadKit())) {
+      this.set({ message: 'SAVED, BUT THIS BROWSER COULD NOT PLAY IT' })
+      await this.loadPreview()
+    }
+  }
+
+  async forgetKit() {
+    if (this.state.playing) this.stop()
+    await store.clearKit().catch(() => {})
+    this.stopVoices()
+    this.kitPads = []
+    this.drumBuffers = []
+    this.kitBroken = false
+    this.set({ kit: null, deviceKit: null, bank: FREE_BANK, selected: 0, sliceMode: 'auto', loops: {} })
+    await this.loadPreview()
+    this.set({ message: 'KIT REMOVED FROM THIS DEVICE' })
   }
 
   // Swap which stem bank B's chops are cut from. Chop points stay put.
@@ -230,7 +352,7 @@ class Engine {
     if (!stem || this.state.loading) return
     this.set({ loading: true, message: `LOADING ${stem.label}` })
     try {
-      const buffer = await this.fetchAudio(`/kit/${stem.file}`)
+      const buffer = await this.fetchAudio(stem.file)
       this.stopVoices()
       this.buffer = buffer
       this.bufferVersion++
@@ -252,7 +374,8 @@ class Engine {
       const buffer = await this.ensureCtx().decodeAudioData(await res.arrayBuffer())
       // No record to take drums from here, so give the synth kit a beat.
       if (!this.state.pattern.some((row) => row.some(Boolean))) this.set({ pattern: starterPattern() })
-      this.useBuffer(buffer, { kind: 'preview', name: 'OFFICIAL PREVIEW' }, 'PREVIEW LOADED. HIT A PAD')
+      this.useBuffer(buffer, { kind: 'preview', name: 'OFFICIAL PREVIEW' },
+        this.kitBroken ? 'YOUR STORED KIT WOULD NOT LOAD. LOAD IT AGAIN' : 'PREVIEW LOADED. HIT A PAD')
     } catch {
       this.set({ loading: false, message: 'NO SIGNAL. CHECK YOUR CONNECTION AND RELOAD' })
     }

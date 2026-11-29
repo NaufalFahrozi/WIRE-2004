@@ -2,6 +2,15 @@
 
 Notable changes to WIRE-2004. Dates are year-month-day.
 
+## 1.1.0 — 2026-11-29
+
+### Your kit on any device
+
+- **LOAD YOUR KIT** on the live site: pick `wire-kit.zip` once per phone or browser and the whole kit plays there, every chop at the same millisecond. It is kept in the browser and never uploaded; the site itself still ships no recordings.
+- `tools/pack_kit.py` packs `public/kit/` into that zip, with WAV pads as lossless FLAC and a SHA-256 for every file.
+- Every file is checked before it is stored, and the screen shows the kit's fingerprint. A pinned fingerprint, or a song of the wrong length, is flagged.
+- Phones: sound comes through with the iPhone's silent switch on, picks up again after a call or a locked screen, and the kit's pads are decoded a few at a time.
+
 ## 1.0.0 — 2026-11-16
 
 The first release: the beat of "Through the Wire", traced back to its source and rebuilt on pads.
