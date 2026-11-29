@@ -110,6 +110,8 @@ class Engine {
       // The kit stored in this browser, if one was loaded from this device.
       deviceKit: null,
       importing: null,
+      // True while a kit is being opened and decoded.
+      kitLoading: false,
       ...loadSettings(),
     }
   }
@@ -275,7 +277,7 @@ class Engine {
       if (!opened) return false
       const { kit, from, meta, read } = opened
       this.readKitFile = read
-      this.set({ loading: true, deviceKit: meta ?? null, message: from === 'device' ? 'LOADING YOUR KIT FROM THIS DEVICE' : 'LOADING THE KIT CUT FROM THE RECORD' })
+      this.set({ loading: true, kitLoading: true, deviceKit: meta ?? null, message: from === 'device' ? 'LOADING YOUR KIT FROM THIS DEVICE' : 'LOADING THE KIT CUT FROM THE RECORD' })
       // A few at a time: decoding all 48 pads at once runs a phone out of memory.
       const [drums, pads] = [
         await pool(kit.drums, 4, (d) => this.fetchAudio(d.file)),
@@ -285,7 +287,7 @@ class Engine {
       this.kitPads = pads
       const stem = kit.stems.some((x) => x.id === this.state.stem) ? this.state.stem : kit.stems[0].id
       const buffer = await this.fetchAudio(kit.stems.find((x) => x.id === stem).file)
-      this.set({ kit, stem, bank: 'A', selected: BANK_SIZE, bpm: Math.round(kit.bpm), sliceMode: 'grid' })
+      this.set({ kit, stem, bank: 'A', selected: BANK_SIZE, bpm: Math.round(kit.bpm), sliceMode: 'grid', kitLoading: false })
       const warning =
         durationProblem(kit, buffer.duration) ? `CAREFUL: THE SONG IN THIS KIT RUNS ${buffer.duration.toFixed(2)}S, NOT ${kit.duration.toFixed(2)}S`
         : meta && pinProblem(meta.fingerprint) ? `CAREFUL: KIT ${meta.short} IS NOT THE ONE THIS SITE WAS TUNED ON`
@@ -293,9 +295,7 @@ class Engine {
       this.useBuffer(buffer, { kind: 'kit', name: kit.title, from }, warning ?? 'READY. TAP SAMPLE, THEN DRUMS AND BASS')
       return true
     } catch {
-      this.drumBuffers = []
-      this.kitPads = []
-      this.set({ kit: null, deviceKit: opened?.meta ?? null })
+      this.dropKit({ loading: false, deviceKit: opened?.meta ?? null })
       if (opened?.from === 'device') this.kitBroken = true
       return false
     }
@@ -333,14 +333,24 @@ class Engine {
     }
   }
 
-  async forgetKit() {
-    if (this.state.playing) this.stop()
-    await store.clearKit().catch(() => {})
+  // Back to no kit at all: the free bank, nothing on screen until the preview
+  // (or a new kit) arrives.
+  dropKit(patch = {}) {
     this.stopVoices()
     this.kitPads = []
     this.drumBuffers = []
+    this.set({
+      kit: null, kitLoading: false, bank: FREE_BANK, selected: 0, sliceMode: 'auto', loops: {},
+      source: { kind: 'none', name: '', duration: 0 }, region: { start: 0, len: 0 }, slices: [],
+      ...patch,
+    })
+  }
+
+  async forgetKit() {
+    if (this.state.playing) this.stop()
+    await store.clearKit().catch(() => {})
     this.kitBroken = false
-    this.set({ kit: null, deviceKit: null, bank: FREE_BANK, selected: 0, sliceMode: 'auto', loops: {} })
+    this.dropKit({ deviceKit: null })
     await this.loadPreview()
     this.set({ message: 'KIT REMOVED FROM THIS DEVICE' })
   }
@@ -372,11 +382,14 @@ class Engine {
       const res = await fetch(url)
       if (!res.ok) throw new Error('preview unavailable')
       const buffer = await this.ensureCtx().decodeAudioData(await res.arrayBuffer())
+      // A kit picked while the preview was on its way wins.
+      if (this.state.kit || this.state.kitLoading) return
       // No record to take drums from here, so give the synth kit a beat.
       if (!this.state.pattern.some((row) => row.some(Boolean))) this.set({ pattern: starterPattern() })
       this.useBuffer(buffer, { kind: 'preview', name: 'OFFICIAL PREVIEW' },
         this.kitBroken ? 'YOUR STORED KIT WOULD NOT LOAD. LOAD IT AGAIN' : 'PREVIEW LOADED. HIT A PAD')
     } catch {
+      if (this.state.kit || this.state.kitLoading) return
       this.set({ loading: false, message: 'NO SIGNAL. CHECK YOUR CONNECTION AND RELOAD' })
     }
   }

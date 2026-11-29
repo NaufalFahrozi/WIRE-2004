@@ -233,7 +233,7 @@ export default function Screen({ s }) {
     : 'DRUM · CUT FROM THE RECORD'
   const sourceTag = kp ? (s.bank === 'A' ? 'BANK A · THE BEAT' : `BANK ${s.bank} · THE CHOPS`) :
     s.source.kind === 'preview' ? `PREVIEW ${clock(s.source.duration)}`
-    : s.source.kind === 'kit' ? `${s.kit.stems.find((x) => x.id === s.stem).label} ${clock(s.source.duration)}`
+    : s.source.kind === 'kit' && s.kit ? `${s.kit.stems.find((x) => x.id === s.stem)?.label ?? 'KIT'} ${clock(s.source.duration)}`
     : s.loading ? 'LOADING' : 'NO SOURCE'
   const chop = s.selected < N_CHOPS && s.slices.length
   const selInfo = chop

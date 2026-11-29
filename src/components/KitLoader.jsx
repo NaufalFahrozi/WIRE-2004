@@ -16,7 +16,7 @@ export default function KitLoader({ s }) {
     engine.importFiles(files)
   }
   const p = s.importing
-  const busy = !!p || s.loading
+  const busy = !!p || s.kitLoading
 
   return (
     <div className="kit-loader">
@@ -33,6 +33,8 @@ export default function KitLoader({ s }) {
           aria-valuemin={0} aria-valuemax={100} aria-valuenow={p.total ? Math.round((100 * p.done) / p.total) : 0}>
           <span style={{ width: `${p.total ? (100 * p.done) / p.total : 4}%` }} />
         </div>
+      ) : s.kitLoading && !s.kit ? (
+        <p>Loading your kit…</p>
       ) : s.deviceKit && s.kit ? (
         <p>
           Your kit, kept in this browser: <b>{s.deviceKit.short}</b>, {mb(s.deviceKit.bytes)}. It never leaves this device.
